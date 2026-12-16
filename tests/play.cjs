@@ -46,5 +46,15 @@ test('score, pause and replay on a phone-sized court', async t => {
   await page.reload();
   assert.equal(await page.evaluate(() => save.stats.totalPoints), 3);
   assert.equal(await page.evaluate(() => save.stats.gamesPlayed), 0);
+  // Both down and up arrive before the next frame.
+  await page.keyboard.press('Enter');
+  await step(205);
+  await page.getByRole('button', { name: 'Jump' }).tap();
+  await step(8);
+  assert.equal(await page.evaluate(() => player.onGround), false);
+  await page.keyboard.press('Space');
+  await step(2);
+  assert.equal(await page.evaluate(() => ball.lastShooter), 'player');
+  assert.equal(await page.evaluate(() => ball.inAir && !player.hasBall), true);
   assert.deepEqual(errors, []);
 });

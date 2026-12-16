@@ -271,6 +271,8 @@ function isHover(x, y, w, h) { return mouseX >= x && mouseX <= x + w && mouseY >
 
 // ==================== INPUT ====================
 const keys = {};
+// A quick jump or shot can begin and end between two physics updates.
+const presses = new Set();
 const stage = document.querySelector('main');
 const pauseButton = document.getElementById('pause');
 const pausePanel = document.getElementById('break');
@@ -319,6 +321,7 @@ for (const pad of pads) {
 const GAME_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'Space'];
 
 function resetInput() {
+  presses.clear();
   for (const code of GAME_KEYS) keys[code] = false;
   player.charging = false;
   player.power = 0;
@@ -326,7 +329,11 @@ function resetInput() {
 }
 
 function setInput(code, down) {
-  if (GAME_KEYS.includes(code)) keys[code] = down;
+  if (!GAME_KEYS.includes(code)) return;
+  keys[code] = down;
+  if (down && gameState === 'playing' && (code === 'ArrowUp' || code === 'Space')) {
+    presses.add(code);
+  }
 }
 
 window.addEventListener('keydown', event => {
@@ -692,12 +699,13 @@ function updateBall() {
   checkBlock(player, 'player');
   checkBlock(cpu, 'cpu');
 
-  // Pickup
+  // A rising jump shot is still within reach of its shooter on release.
   if (!ball.scored) {
-    if (Math.abs(ball.x-player.x)<35 && Math.abs(ball.y-(player.y-player.h/2))<50 && !player.hasBall) {
+    const releasing = ball.vy < 0 && ball.bounceCount === 0 ? ball.lastShooter : null;
+    if (releasing !== 'player' && Math.abs(ball.x-player.x)<35 && Math.abs(ball.y-(player.y-player.h/2))<50 && !player.hasBall) {
       ball.owner='player'; player.hasBall=true; ball.inAir=false;
       spawnParticles(player.x,player.y-player.h,getEquipped().shirt.color,5);
-    } else if (Math.abs(ball.x-cpu.x)<35 && Math.abs(ball.y-(cpu.y-cpu.h/2))<50 && !cpu.hasBall) {
+    } else if (releasing !== 'cpu' && Math.abs(ball.x-cpu.x)<35 && Math.abs(ball.y-(cpu.y-cpu.h/2))<50 && !cpu.hasBall) {
       ball.owner='cpu'; cpu.hasBall=true; ball.inAir=false;
       spawnParticles(cpu.x,cpu.y-cpu.h,cpuOutfit.shirt,5);
     }
@@ -709,7 +717,10 @@ function updatePlayer() {
   else if (keys['ArrowRight']) { player.vx = player.speed; player.facingRight = true; }
   else player.vx *= 0.7;
 
-  if (keys['ArrowUp'] && player.onGround) {
+  const jump = keys.ArrowUp || presses.has('ArrowUp');
+  const shoot = keys.Space || presses.has('Space');
+  presses.clear();
+  if (jump && player.onGround) {
     player.vy = player.jumpPower; player.onGround = false;
     player.airFrames = 0; player.jumpShotFired = false;
     spawnParticles(player.x, player.y, '#fff', 3);
@@ -719,9 +730,9 @@ function updatePlayer() {
   if (!player.onGround) player.airFrames++;
   else { player.airFrames = 0; player.jumpShotFired = false; }
 
-  const spaceJustPressed = keys['Space'] && !spaceWasDown;
+  const spaceJustPressed = shoot && !spaceWasDown;
 
-  if (keys['Space'] && player.hasBall) {
+  if (shoot && player.hasBall) {
     const dH = Math.abs(player.x - HOOP_RIGHT.x);
     if (!player.onGround && dH < 55) {
       // Dunk: in the air + very close to hoop
@@ -739,14 +750,14 @@ function updatePlayer() {
       player.charging = true;
       player.power = Math.min(player.power + 2.5, player.maxPower);
     }
-  } else if (!keys['Space'] && player.charging) {
+  } else if (!shoot && player.charging) {
     // Release charged shot (works on ground or air if started charging on ground)
     const shotPower = Math.max(player.power, 20);
     shootBall(player, shotPower, HOOP_RIGHT);
     player.charging = false; player.power = 0;
   }
 
-  spaceWasDown = !!keys['Space'];
+  spaceWasDown = shoot;
 
   player.vy += GRAVITY; player.x += player.vx; player.y += player.vy;
   if (player.y > FLOOR_Y) { player.y = FLOOR_Y; player.vy = 0; player.onGround = true; }
