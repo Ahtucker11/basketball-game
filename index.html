@@ -6,12 +6,104 @@
 <title>Basketball Fun!</title>
 <style>
 * { margin: 0; padding: 0; box-sizing: border-box; }
-body { background: #1a1a2e; display: flex; justify-content: center; align-items: center; height: 100vh; overflow: hidden; }
-canvas { border: 4px solid #e94560; border-radius: 8px; cursor: pointer; }
+body {
+  --controls: 0px;
+  background: #1a1a2e;
+  color: white;
+  font: bold 16px system-ui, sans-serif;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  overscroll-behavior: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+canvas {
+  display: block;
+  max-width: 100vw;
+  width: min(100vw, 900px, calc((100dvh - var(--controls)) * 900 / 550));
+  height: auto;
+  border-radius: 8px;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 0 0 4px #e94560;
+}
+main { position: relative; }
+button {
+  border: 0;
+  color: white;
+  font: inherit;
+  border-radius: 14px;
+  padding: 10px;
+  min-height: 44px;
+  cursor: pointer;
+  background: #373757;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+button:active { background: #555596; }
+#pause {
+  position: absolute;
+  top: 2%;
+  right: 1%;
+  background: #0c112acf;
+  font-size: 14px;
+}
+#break {
+  position: absolute;
+  inset: 0;
+  background: #100d29d9;
+  border-radius: 8px;
+  text-align: center;
+}
+#break:not([hidden]) { display: grid; place-content: center; gap: 14px; }
+#resume, #pad button:last-child { background: #ffda62; color: #241b32; }
+#pad { display: none; }
+@media (any-pointer: coarse), (max-width: 700px) {
+  main.playing { --controls: calc(72px + env(safe-area-inset-bottom)); }
+  main.playing #pause {
+    top: auto;
+    bottom: calc(var(--controls) - 64px);
+    right: max(8px, env(safe-area-inset-right));
+    height: 56px;
+    width: 56px;
+    padding: 0;
+    z-index: 1;
+  }
+  main.playing #pad {
+    display: flex;
+    gap: 8px;
+    height: var(--controls);
+    padding: 8px calc(64px + max(8px, env(safe-area-inset-right))) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+  }
+  #pad button { flex: 1; font-size: clamp(14px, 3vw, 20px); }
+  #pad button:disabled { opacity: 0.45; }
+}
 </style>
 </head>
 <body>
-<canvas id="game"></canvas>
+<main>
+  <canvas id="game" aria-label="Basketball Fun"></canvas>
+  <button id="pause" hidden>Pause</button>
+  <div id="break" hidden>
+    <h2>Paused</h2>
+    <div>
+      <button id="resume">Resume</button>
+      <button id="menu">Main menu</button>
+    </div>
+  </div>
+  <div id="pad">
+    <button data-key="ArrowLeft" aria-label="Left">←</button>
+    <button data-key="ArrowRight" aria-label="Right">→</button>
+    <button data-key="ArrowUp">Jump</button>
+    <button data-key="Space">Shoot</button>
+  </div>
+</main>
 <script>
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -42,36 +134,32 @@ const DIFFICULTY = {
 
 // ==================== SAVE SYSTEM ====================
 function loadSave() {
-  try {
-    const d = localStorage.getItem('basketballFun');
-    if (d) {
-      const p = JSON.parse(d);
-      p.coins = p.coins || 0;
-      p.owned = p.owned || {};
-      p.owned.hats = p.owned.hats || ['none'];
-      p.owned.balls = p.owned.balls || ['default'];
-      p.owned.shirts = p.owned.shirts || ['blue'];
-      p.owned.pants = p.owned.pants || ['blue'];
-      p.equipped = p.equipped || {};
-      p.equipped.hat = p.equipped.hat || 'none';
-      p.equipped.ball = p.equipped.ball || 'default';
-      p.equipped.shirt = p.equipped.shirt || 'blue';
-      p.equipped.pants = p.equipped.pants || 'blue';
-      p.stats = p.stats || { wins: 0, losses: 0, gamesPlayed: 0, totalPoints: 0, bestStreak: 0 };
-      return p;
-    }
-  } catch(e) {}
-  return {
-    coins: 0,
-    owned: { hats: ['none'], balls: ['default'], shirts: ['blue'], pants: ['blue'] },
-    equipped: { hat: 'none', ball: 'default', shirt: 'blue', pants: 'blue' },
-    stats: { wins: 0, losses: 0, gamesPlayed: 0, totalPoints: 0, bestStreak: 0 },
+  let data;
+  try { data = JSON.parse(localStorage.getItem('basketballFun')); } catch {}
+  const count = value => Number.isSafeInteger(value) && value >= 0 ? value : 0;
+  const stats = {
+    wins: count(data?.stats?.wins),
+    losses: count(data?.stats?.losses),
+    totalPoints: count(data?.stats?.totalPoints),
+    bestStreak: count(data?.stats?.bestStreak),
   };
+  // Older versions counted starts and abandoned matches as completed games.
+  stats.gamesPlayed = stats.wins + stats.losses;
+  const result = { coins: count(data?.coins), stats, owned: {}, equipped: {} };
+  for (const [category, key] of Object.entries({ hats: 'hat', balls: 'ball', shirts: 'shirt', pants: 'pants' })) {
+    const owned = data?.owned?.[category];
+    const selected = data?.equipped?.[key];
+    result.owned[category] = SHOP[category]
+      .filter(item => item.price === 0 || (Array.isArray(owned) && owned.includes(item.id)))
+      .map(item => item.id);
+    result.equipped[key] = result.owned[category].includes(selected) ? selected : SHOP[category][0].id;
+  }
+  return result;
 }
 function writeSave() {
   try { localStorage.setItem('basketballFun', JSON.stringify(save)); } catch(e) {}
 }
-let save = loadSave();
+
 
 // ==================== SHOP ITEMS ====================
 const SHOP = {
@@ -107,6 +195,8 @@ const SHOP = {
     { id: 'gold', name: 'Gold', price: 10, color: '#ffd93d' },
   ],
 };
+
+const save = loadSave();
 
 function getEquipped() {
   const shirt = SHOP.shirts.find(s => s.id === save.equipped.shirt) || SHOP.shirts[0];
@@ -181,9 +271,81 @@ function isHover(x, y, w, h) { return mouseX >= x && mouseX <= x + w && mouseY >
 
 // ==================== INPUT ====================
 const keys = {};
-const GAME_KEYS = ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Space'];
-window.addEventListener('keydown', e => { keys[e.code] = true; if (GAME_KEYS.includes(e.code)) e.preventDefault(); });
-window.addEventListener('keyup', e => { keys[e.code] = false; if (GAME_KEYS.includes(e.code)) e.preventDefault(); });
+const stage = document.querySelector('main');
+const pauseButton = document.getElementById('pause');
+const pausePanel = document.getElementById('break');
+const pads = document.querySelectorAll('#pad button');
+let paused = false;
+
+function showControls(playing) {
+  stage.classList.toggle('playing', playing);
+  pauseButton.hidden = !playing || paused;
+  pausePanel.hidden = !paused;
+  for (const pad of pads) pad.disabled = paused;
+}
+
+function pauseGame(value) {
+  if (!(gameState === 'playing' || gameState === 'countdown')) return;
+  paused = value;
+  resetInput();
+  showControls(true);
+}
+
+pauseButton.onclick = () => pauseGame(true);
+document.getElementById('resume').onclick = () => pauseGame(false);
+document.getElementById('menu').onclick = () => {
+  pauseGame(false);
+  gameState = 'menu';
+  showControls(false);
+};
+window.addEventListener('blur', () => pauseGame(true));
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) pauseGame(true);
+});
+
+for (const pad of pads) {
+  const code = pad.dataset.key;
+  pad.oncontextmenu = event => event.preventDefault();
+  pad.onpointerdown = event => {
+    event.preventDefault();
+    if (paused || !(gameState === 'playing' || gameState === 'countdown')) return;
+    pad.setPointerCapture(event.pointerId);
+    setInput(code, true);
+  };
+  // Lost capture covers release, interrupted gestures and dragging off a button.
+  pad.onlostpointercapture = () => setInput(code, false);
+}
+
+const GAME_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'Space'];
+
+function resetInput() {
+  for (const code of GAME_KEYS) keys[code] = false;
+  player.charging = false;
+  player.power = 0;
+  spaceWasDown = false;
+}
+
+function setInput(code, down) {
+  if (GAME_KEYS.includes(code)) keys[code] = down;
+}
+
+window.addEventListener('keydown', event => {
+  if (event.target instanceof HTMLButtonElement && ['Enter', 'Space'].includes(event.code)) return;
+  if (event.code === 'Escape' || event.code === 'KeyP') {
+    if (!event.repeat) pauseGame(!paused);
+    return;
+  }
+  if (paused) return;
+  if (GAME_KEYS.includes(event.code)) event.preventDefault();
+  if (event.repeat) return;
+  if ((gameState === 'gameover' && ['Enter', 'Space'].includes(event.code)) ||
+      (gameState === 'menu' && event.code === 'Enter')) {
+    startGame();
+    return;
+  }
+  setInput(event.code, true);
+});
+window.addEventListener('keyup', event => setInput(event.code, false));
 
 // ==================== GAME OBJECTS ====================
 const ball = {
@@ -318,6 +480,10 @@ function getDiff() { return DIFFICULTY[difficulty]; }
 
 function startGame() {
   gameState = 'countdown';
+  clickAreas = [];
+  resetTimer = 0;
+  resetInput();
+  showControls(true);
   countdownTimer = 0;
   if (crowd.length === 0) generateCrowd();
   player.score = 0;
@@ -335,12 +501,25 @@ function startGame() {
   cpuOnFire = false;
   cpuOutfit = randomCpuOutfit();
   cpu.speed = getDiff().speed;
-  save.stats.gamesPlayed++;
-  writeSave();
   resetBall('player');
 }
 
+function finishGame() {
+  save.stats.gamesPlayed = save.stats.wins + save.stats.losses;
+  writeSave();
+  resetInput();
+  showControls(false);
+}
+
 function resetBall(giver) {
+  for (const p of [player, cpu]) {
+    p.y = FLOOR_Y;
+    p.vx = p.vy = 0;
+    p.onGround = true;
+  }
+  cpu.shootTimer = 0;
+  player.airFrames = 0;
+  player.jumpShotFired = false;
   ball.inAir = false; ball.scored = false; ball.vx = 0; ball.vy = 0;
   ball.bounceCount = 0; ball.lastShooter = null;
   if (giver === 'player') {
@@ -430,7 +609,7 @@ function checkScore() {
     whoGetsball = 'cpu'; resetTimer = 90;
     if (player.score >= winScore) {
       gameState = 'gameover'; winner = 'player';
-      save.stats.wins++; writeSave();
+      save.stats.wins++; finishGame();
       spawnConfetti(W/2, H/2); spawnConfetti(W/2-100, H/2); spawnConfetti(W/2+100, H/2);
     }
   }
@@ -452,7 +631,7 @@ function checkScore() {
     whoGetsball = 'player'; resetTimer = 90;
     if (cpu.score >= winScore) {
       gameState = 'gameover'; winner = 'cpu';
-      save.stats.losses++; writeSave();
+      save.stats.losses++; finishGame();
     }
   }
 }
@@ -518,8 +697,7 @@ function updateBall() {
     if (Math.abs(ball.x-player.x)<35 && Math.abs(ball.y-(player.y-player.h/2))<50 && !player.hasBall) {
       ball.owner='player'; player.hasBall=true; ball.inAir=false;
       spawnParticles(player.x,player.y-player.h,getEquipped().shirt.color,5);
-    }
-    if (Math.abs(ball.x-cpu.x)<35 && Math.abs(ball.y-(cpu.y-cpu.h/2))<50 && !cpu.hasBall) {
+    } else if (Math.abs(ball.x-cpu.x)<35 && Math.abs(ball.y-(cpu.y-cpu.h/2))<50 && !cpu.hasBall) {
       ball.owner='cpu'; cpu.hasBall=true; ball.inAir=false;
       spawnParticles(cpu.x,cpu.y-cpu.h,cpuOutfit.shirt,5);
     }
@@ -852,6 +1030,7 @@ function drawPowerBar() {
   ctx.fillStyle=g; ctx.fillRect(bx,by,bW*(player.power/player.maxPower),bH);
   ctx.strokeStyle='#fff'; ctx.lineWidth=1; ctx.strokeRect(bx-1,by-1,bW+2,bH+2);
   ctx.fillStyle='#fff'; ctx.font='bold 9px monospace'; ctx.textAlign='center';
+  ctx.fillRect(bx + bW * 0.7 - 1, by - 2, 2, bH + 4);
   ctx.fillText('POWER',player.x,by-4);
 }
 
@@ -961,7 +1140,7 @@ function drawMenu() {
   drawCoinIcon(CENTER_X-40,255);
 
   ctx.fillStyle='#fff'; ctx.font='bold 14px monospace'; ctx.textAlign='center';
-  ctx.fillText('FIRST TO:',CENTER_X-160,300);
+  ctx.fillText('FIRST TO:',CENTER_X-100,300);
 
   const opts=[5,10,15,21], oW=48,oH=34,oG=8;
   const oSX=CENTER_X-160-(opts.length*oW+(opts.length-1)*oG)/2+60;
@@ -995,7 +1174,10 @@ function drawMenu() {
   addClick(CENTER_X+40,bY,180,bH,()=>startGame());
 
   ctx.fillStyle='rgba(255,255,255,0.3)'; ctx.font='11px monospace'; ctx.textAlign='center';
-  ctx.fillText('Arrows: Move/Jump | Space: Charge & Shoot (even mid-air!) | Dunk very close to hoop!',CENTER_X,H-10);
+  ctx.fillStyle='#cdd4eb'; ctx.font='bold 16px monospace';
+  ctx.fillText('Hold Shoot or Space. Release at the white mark!',CENTER_X,H-56);
+  ctx.font='14px monospace';
+  ctx.fillText('Arrows to move and jump  •  Shoot near the rim to dunk  •  P to pause',CENTER_X,H-26);
 }
 
 function drawShop() {
@@ -1208,21 +1390,30 @@ function draw() {
   drawPowerBar(); drawParticles(); drawFloats(); drawScoreboard();
 
   ctx.fillStyle='rgba(255,255,255,0.25)'; ctx.font='11px monospace'; ctx.textAlign='center';
-  ctx.fillText('Arrow Keys: Move/Jump | Space: Charge & Shoot (mid-air too!) | Dunk near hoop!',CENTER_X,H-5);
+  ctx.fillText('Hold Shoot or Space, then release at the white mark. Jump and shoot near the hoop to dunk!',CENTER_X,H-5);
 
   ctx.restore();
   if (gameState==='gameover') drawGameOver();
 }
 
-function gameLoop() { update(); draw(); requestAnimationFrame(gameLoop); }
-
-window.addEventListener('keydown',(e) => {
-  if (gameState==='gameover'&&(e.code==='Enter'||e.code==='Space')) { startGame(); e.preventDefault(); }
-  if (gameState==='menu'&&e.code==='Enter') startGame();
-});
+// The original movement and power meter are tuned for 60 updates per second.
+let previous = 0;
+let elapsed = 0;
+function gameLoop(now) {
+  if (!paused) {
+    elapsed += Math.min(100, now - previous);
+    while (elapsed >= 1000 / 60) {
+      update();
+      elapsed -= 1000 / 60;
+    }
+    draw();
+  }
+  previous = now;
+  requestAnimationFrame(gameLoop);
+}
 
 generateCrowd();
-gameLoop();
+gameLoop(0);
 </script>
 </body>
 </html>
