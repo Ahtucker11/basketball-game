@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>Basketball Fun!</title>
 <style>
 * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -25,6 +25,7 @@ canvas {
   display: block;
   max-width: 100vw;
   width: min(100vw, 900px, calc((100dvh - var(--controls)) * 900 / 550));
+  aspect-ratio: 900 / 550;
   height: auto;
   border-radius: 8px;
   cursor: pointer;
@@ -83,6 +84,28 @@ button:active { background: #555596; }
   }
   #pad button { flex: 1; font-size: clamp(14px, 3vw, 20px); }
   #pad button:disabled { opacity: 0.45; }
+  @media (orientation: landscape) {
+    main {
+      --landscape: 1;
+      --left: env(safe-area-inset-left);
+      --right: env(safe-area-inset-right);
+      width: 100%;
+      height: 100%;
+    }
+    canvas { width: 100%; height: 100%; border-radius: 0; box-shadow: none; }
+    main.playing {
+      --button: clamp(44px, 14dvh, 60px);
+      --bottom: max(6px, env(safe-area-inset-bottom));
+      --controls: calc(var(--button) + 6px + var(--bottom));
+    }
+    main.playing #pad {
+      position: absolute;
+      inset: auto 0 0;
+      padding-block: 6px var(--bottom);
+    }
+    main.playing #pause { bottom: var(--bottom); height: var(--button); }
+    #break { z-index: 2; border-radius: 0; }
+  }
 }
 </style>
 </head>
@@ -248,16 +271,20 @@ function randomCpuOutfit() {
 let clickAreas = [];
 let mouseX = 0, mouseY = 0;
 
-canvas.addEventListener('mousemove', (e) => {
+function menuPoint(e) {
   const rect = canvas.getBoundingClientRect();
-  mouseX = (e.clientX - rect.left) * (W / rect.width);
-  mouseY = (e.clientY - rect.top) * (H / rect.height);
+  return [
+    ((e.clientX - rect.left) * canvas.width / rect.width - menuLeft) / menuScale,
+    ((e.clientY - rect.top) * canvas.height / rect.height - menuTop) / menuScale
+  ];
+}
+
+canvas.addEventListener('mousemove', e => {
+  [mouseX, mouseY] = menuPoint(e);
 });
 
-canvas.addEventListener('click', (e) => {
-  const rect = canvas.getBoundingClientRect();
-  const mx = (e.clientX - rect.left) * (W / rect.width);
-  const my = (e.clientY - rect.top) * (H / rect.height);
+canvas.addEventListener('click', e => {
+  const [mx, my] = menuPoint(e);
   for (const area of clickAreas) {
     if (mx >= area.x && mx <= area.x + area.w && my >= area.y && my <= area.y + area.h) {
       area.onClick();
@@ -278,6 +305,46 @@ const pauseButton = document.getElementById('pause');
 const pausePanel = document.getElementById('break');
 const pads = document.querySelectorAll('#pad button');
 let paused = false;
+let courtX = 1, courtY = 1, courtBottom = H;
+let menuScale = 1, menuLeft = 0, menuTop = 0;
+const padBar = document.getElementById('pad');
+let landscape = false;
+let fullscreenTried = false;
+
+// Fullscreen needs a gesture. Keep the edge-to-edge layout even if it is denied.
+stage.addEventListener('click', () => {
+  if (!landscape || fullscreenTried || !document.fullscreenEnabled || document.fullscreenElement) return;
+  fullscreenTried = true;
+  document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+});
+
+function resizeGame() {
+  const style = getComputedStyle(stage);
+  landscape = !!style.getPropertyValue('--landscape');
+  const width = canvas.clientWidth, height = canvas.clientHeight;
+  if (!width || !height) return;
+  const density = Math.min(window.devicePixelRatio || 1, 2);
+  const edge = Math.max(parseFloat(style.getPropertyValue('--left')) || 0,
+                        parseFloat(style.getPropertyValue('--right')) || 0);
+  canvas.width = landscape ? Math.round(width * density) : 900;
+  canvas.height = landscape ? Math.round(height * density) : 550;
+  // Keep the 900 x 550 simulation. Extend the wood below the controls and
+  // spread the two baskets across the screen without stretching the players.
+  courtX = canvas.width / W;
+  const available = Math.max(1, height - padBar.offsetHeight);
+  courtY = landscape ? available * density / (FLOOR_Y + 28) : 1;
+  courtBottom = canvas.height / courtY;
+
+  // Menus and their touch targets share the same uniform, centered transform.
+  menuScale = Math.min((canvas.width - 2 * edge * density) / W, canvas.height / H);
+  menuLeft = (canvas.width - W * menuScale) / 2;
+  menuTop = (canvas.height - H * menuScale) / 2;
+  draw();
+}
+
+const layout = new ResizeObserver(resizeGame);
+layout.observe(canvas);
+layout.observe(padBar);
 
 function showControls(playing) {
   stage.classList.toggle('playing', playing);
@@ -418,7 +485,7 @@ function drawCrowd() {
     const y = c.y + bob - cheerBob;
     const x = c.x;
     ctx.save();
-    ctx.translate(x, y);
+    ctx.translate(x, y); ctx.scale(courtY/courtX,1);
     // Body
     ctx.fillStyle = c.shirt;
     ctx.fillRect(-6*s, 0, 12*s, 10*s);
@@ -857,9 +924,9 @@ function updateCPU() {
 
 // ==================== DRAWING ====================
 function drawCourt() {
-  const grad = ctx.createLinearGradient(0,0,0,H);
+  const grad = ctx.createLinearGradient(0,0,0,courtBottom);
   grad.addColorStop(0,'#0f3460'); grad.addColorStop(1,'#16213e');
-  ctx.fillStyle = grad; ctx.fillRect(0,0,W,H);
+  ctx.fillStyle = grad; ctx.fillRect(0,0,W,courtBottom);
 
   // Bleacher background
   ctx.fillStyle = '#1a2744';
@@ -883,28 +950,28 @@ function drawCourt() {
   }
   ctx.globalAlpha = 1;
 
-  const cG = ctx.createLinearGradient(0,FLOOR_Y,0,H);
+  const cG = ctx.createLinearGradient(0,FLOOR_Y,0,courtBottom);
   cG.addColorStop(0,'#d4956b'); cG.addColorStop(1,'#a06030');
-  ctx.fillStyle = cG; ctx.fillRect(0,FLOOR_Y,W,H-FLOOR_Y);
+  ctx.fillStyle = cG; ctx.fillRect(0,FLOOR_Y,W,courtBottom-FLOOR_Y);
 
   ctx.strokeStyle='rgba(0,0,0,0.1)'; ctx.lineWidth=1;
-  for (let x=0;x<W;x+=45) { ctx.beginPath(); ctx.moveTo(x,FLOOR_Y); ctx.lineTo(x,H); ctx.stroke(); }
+  for (let x=0;x<W;x+=45) { ctx.beginPath(); ctx.moveTo(x,FLOOR_Y); ctx.lineTo(x,courtBottom); ctx.stroke(); }
 
   ctx.strokeStyle='#fff'; ctx.lineWidth=3;
-  ctx.strokeRect(COURT_LEFT,FLOOR_Y,COURT_RIGHT-COURT_LEFT,H-FLOOR_Y);
-  ctx.beginPath(); ctx.moveTo(CENTER_X,FLOOR_Y); ctx.lineTo(CENTER_X,H); ctx.stroke();
+  ctx.strokeRect(COURT_LEFT,FLOOR_Y,COURT_RIGHT-COURT_LEFT,courtBottom-FLOOR_Y);
+  ctx.beginPath(); ctx.moveTo(CENTER_X,FLOOR_Y); ctx.lineTo(CENTER_X,courtBottom); ctx.stroke();
   ctx.beginPath(); ctx.arc(CENTER_X,FLOOR_Y,40,0,Math.PI); ctx.stroke();
 
   ctx.setLineDash([8,6]);
   ctx.strokeStyle='#ffdd57'; ctx.lineWidth=3;
-  ctx.beginPath(); ctx.moveTo(THREE_PT_LEFT,FLOOR_Y); ctx.lineTo(THREE_PT_LEFT,H); ctx.stroke();
-  ctx.beginPath(); ctx.moveTo(THREE_PT_RIGHT,FLOOR_Y); ctx.lineTo(THREE_PT_RIGHT,H); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(THREE_PT_LEFT,FLOOR_Y); ctx.lineTo(THREE_PT_LEFT,courtBottom); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(THREE_PT_RIGHT,FLOOR_Y); ctx.lineTo(THREE_PT_RIGHT,courtBottom); ctx.stroke();
   ctx.strokeStyle='#80ffdb';
-  ctx.beginPath(); ctx.moveTo(TWO_PT_LEFT,FLOOR_Y); ctx.lineTo(TWO_PT_LEFT,H); ctx.stroke();
-  ctx.beginPath(); ctx.moveTo(TWO_PT_RIGHT,FLOOR_Y); ctx.lineTo(TWO_PT_RIGHT,H); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(TWO_PT_LEFT,FLOOR_Y); ctx.lineTo(TWO_PT_LEFT,courtBottom); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(TWO_PT_RIGHT,FLOOR_Y); ctx.lineTo(TWO_PT_RIGHT,courtBottom); ctx.stroke();
   ctx.setLineDash([]);
 
-  ctx.font='bold 14px monospace'; ctx.textAlign='center'; ctx.fillStyle='rgba(255,255,255,0.4)';
+  ctx.font=landscape?'bold 18px monospace':'bold 14px monospace'; ctx.textAlign='center'; ctx.fillStyle=landscape?'rgba(255,255,255,0.7)':'rgba(255,255,255,0.4)';
   ctx.fillText('1pt',(COURT_LEFT+TWO_PT_LEFT)/2,FLOOR_Y+20);
   ctx.fillText('2pt',(TWO_PT_LEFT+THREE_PT_LEFT)/2,FLOOR_Y+20);
   ctx.fillText('3pt',(THREE_PT_LEFT+CENTER_X)/2,FLOOR_Y+20);
@@ -969,7 +1036,7 @@ function drawPlayerSprite(p, cfg) {
   const { shirt, pants, skin, hat, label, headband } = cfg;
   const x=p.x, y=p.y+p.bounceY, flip=p.facingRight?1:-1;
   const bob=p.animFrame%2===1?-2:0;
-  ctx.save(); ctx.translate(x,y+bob);
+  ctx.save(); ctx.translate(x,y+bob); ctx.scale(courtY/courtX,1);
 
   ctx.fillStyle='rgba(0,0,0,0.3)';
   ctx.beginPath(); ctx.ellipse(0,2,18,5,0,0,Math.PI*2); ctx.fill();
@@ -1001,15 +1068,15 @@ function drawPlayerSprite(p, cfg) {
     ctx.fillStyle=headband; ctx.fillRect(-11,-56,22,3);
   }
   drawHat(hat, flip);
-  ctx.restore();
 
   ctx.fillStyle=shirt; ctx.font='bold 11px monospace'; ctx.textAlign='center';
-  ctx.fillText(label,x,y-p.h-20+bob);
+  ctx.fillText(label,0,-p.h-20);
+  ctx.restore();
 }
 
 function drawFreeBall() {
   if (ball.owner) return;
-  ctx.save(); ctx.translate(ball.x,ball.y); ctx.rotate(ball.rotation);
+  ctx.save(); ctx.translate(ball.x,ball.y); ctx.scale(courtY/courtX,1); ctx.rotate(ball.rotation);
   ctx.shadowColor=getBallColor(); ctx.shadowBlur=8;
   ctx.fillStyle=getBallColor();
   ctx.beginPath(); ctx.arc(0,0,ball.radius,0,Math.PI*2); ctx.fill();
@@ -1024,7 +1091,7 @@ function drawFreeBall() {
 function drawBallOn(p) {
   if (!p.hasBall) return;
   const bx=p.x, by=p.y+p.bounceY-p.h-ball.radius-(p.charging?8:0);
-  ctx.save(); ctx.translate(bx,by);
+  ctx.save(); ctx.translate(bx,by); ctx.scale(courtY/courtX,1);
   ctx.fillStyle=getBallColor();
   ctx.beginPath(); ctx.arc(0,0,ball.radius,0,Math.PI*2); ctx.fill();
   ctx.strokeStyle=getBallLineColor(); ctx.lineWidth=1.5;
@@ -1086,7 +1153,13 @@ function drawParticles() {
   ctx.globalAlpha=1;
 }
 function drawFloats() {
-  for (const t of floatingTexts) { ctx.globalAlpha=Math.min(1,t.life/30); ctx.fillStyle=t.color; ctx.font='bold 16px monospace'; ctx.textAlign='center'; ctx.fillText(t.text,t.x,t.y); }
+  for (const t of floatingTexts) {
+    ctx.save(); ctx.translate(t.x,t.y); ctx.scale(courtY/courtX,1);
+    ctx.globalAlpha=Math.min(1,t.life/30); ctx.fillStyle=t.color;
+    ctx.font=landscape?'bold 21px monospace':'bold 16px monospace';
+    ctx.textAlign='center'; ctx.fillText(t.text,0,0);
+    ctx.restore();
+  }
   ctx.globalAlpha=1;
 }
 
@@ -1124,16 +1197,26 @@ function drawPreview(cx,cy,sc,hat,shirt,pants) {
 }
 
 // ==================== SCREENS ====================
+function menuView() {
+  ctx.setTransform(menuScale, 0, 0, menuScale, menuLeft, menuTop);
+}
+
+function fillMenu() {
+  ctx.fillRect(-menuLeft / menuScale, -menuTop / menuScale,
+    canvas.width / menuScale, canvas.height / menuScale);
+}
+
 function drawMenu() {
   clickAreas=[];
   const grad=ctx.createLinearGradient(0,0,0,H);
   grad.addColorStop(0,'#0f3460'); grad.addColorStop(1,'#16213e');
-  ctx.fillStyle=grad; ctx.fillRect(0,0,W,H);
+  ctx.fillStyle=grad; fillMenu();
 
   ctx.fillStyle='#fff';
+  const skyW = canvas.width / menuScale, skyH = canvas.height / menuScale;
   for (let i=0;i<60;i++) {
     ctx.globalAlpha=0.3+(Math.sin(Date.now()/500+i)+1)*0.3;
-    ctx.fillRect((i*137.5+50)%W,(i*97.3+20)%H,1+(i%3),1+(i%3));
+    ctx.fillRect((i*137.5+50)%skyW+(W-skyW)/2,(i*97.3+20)%skyH+(H-skyH)/2,1+(i%3),1+(i%3));
   }
   ctx.globalAlpha=1;
 
@@ -1151,30 +1234,33 @@ function drawMenu() {
   drawCoinIcon(CENTER_X-40,255);
 
   ctx.fillStyle='#fff'; ctx.font='bold 14px monospace'; ctx.textAlign='center';
-  ctx.fillText('FIRST TO:',CENTER_X-100,300);
+  const targetX = CENTER_X - (landscape ? 186 : 100);
+  const difficultyX = CENTER_X + (landscape ? 186 : 160);
+  if (landscape) ctx.font='bold 18px monospace';
+  ctx.fillText('FIRST TO:',targetX,300);
 
-  const opts=[5,10,15,21], oW=48,oH=34,oG=8;
-  const oSX=CENTER_X-160-(opts.length*oW+(opts.length-1)*oG)/2+60;
+  const opts=[5,10,15,21], oW=landscape?72:48,oH=landscape?54:34,oG=8;
+  const oSX=targetX-(opts.length*oW+(opts.length-1)*oG)/2;
   opts.forEach((v,i) => {
     const ox=oSX+i*(oW+oG), oy=310;
-    drawBtn(ox,oy,oW,oH,String(v),winScore===v?'#06d6a0':'#334',winScore===v?'#000':'#aaa',16);
+    drawBtn(ox,oy,oW,oH,String(v),winScore===v?'#06d6a0':'#334',winScore===v?'#000':'#aaa',landscape?21:16);
     addClick(ox,oy,oW,oH,()=>{ winScore=v; });
   });
 
-  ctx.fillStyle='#fff'; ctx.font='bold 14px monospace'; ctx.textAlign='center';
-  ctx.fillText('DIFFICULTY:',CENTER_X+160,300);
+  ctx.fillStyle='#fff'; ctx.font=landscape?'bold 18px monospace':'bold 14px monospace'; ctx.textAlign='center';
+  ctx.fillText('DIFFICULTY:',difficultyX,300);
 
   const diffs=['easy','medium','hard'], dColors={'easy':'#06d6a0','medium':'#ffd93d','hard':'#e94560'};
-  const dW=70,dH=34,dG=8;
-  const dSX=CENTER_X+160-(diffs.length*dW+(diffs.length-1)*dG)/2;
+  const dW=landscape?104:70,dH=oH,dG=8;
+  const dSX=difficultyX-(diffs.length*dW+(diffs.length-1)*dG)/2;
   diffs.forEach((d,i) => {
     const dx=dSX+i*(dW+dG), dy=310;
-    drawBtn(dx,dy,dW,dH,d.toUpperCase(),difficulty===d?dColors[d]:'#334',difficulty===d?'#000':'#aaa',12);
+    drawBtn(dx,dy,dW,dH,d.toUpperCase(),difficulty===d?dColors[d]:'#334',difficulty===d?'#000':'#aaa',landscape?18:12);
     addClick(dx,dy,dW,dH,()=>{ difficulty=d; });
   });
 
   // Bottom buttons
-  const bY=390, bH=50;
+  const bY=390, bH=landscape?68:50;
   drawBtn(CENTER_X-300,bY,130,bH,'SHOP','#9b5de5','#fff',20);
   addClick(CENTER_X-300,bY,130,bH,()=>{ gameState='shop'; shopTab='hats'; });
 
@@ -1187,13 +1273,14 @@ function drawMenu() {
   ctx.fillStyle='rgba(255,255,255,0.3)'; ctx.font='11px monospace'; ctx.textAlign='center';
   ctx.fillStyle='#cdd4eb'; ctx.font='bold 16px monospace';
   ctx.fillText('Hold Shoot or Space. Release at the white mark!',CENTER_X,H-56);
+  if (landscape) return;
   ctx.font='14px monospace';
   ctx.fillText('Arrows to move and jump  •  Shoot near the rim to dunk  •  P to pause',CENTER_X,H-26);
 }
 
 function drawShop() {
   clickAreas=[];
-  ctx.fillStyle='#1a1a2e'; ctx.fillRect(0,0,W,H);
+  ctx.fillStyle='#1a1a2e'; fillMenu();
   ctx.fillStyle='#9b5de5'; ctx.font='bold 32px monospace'; ctx.textAlign='center'; ctx.fillText('SHOP',CENTER_X,40);
 
   drawBtn(20,15,80,35,'BACK','#e94560','#fff',14);
@@ -1263,7 +1350,7 @@ function drawShop() {
 
 function drawStats() {
   clickAreas=[];
-  ctx.fillStyle='#1a1a2e'; ctx.fillRect(0,0,W,H);
+  ctx.fillStyle='#1a1a2e'; fillMenu();
   ctx.fillStyle='#4d96ff'; ctx.font='bold 36px monospace'; ctx.textAlign='center'; ctx.fillText('YOUR STATS',CENTER_X,50);
 
   drawBtn(20,15,80,35,'BACK','#e94560','#fff',14);
@@ -1300,7 +1387,7 @@ function drawCountdown() {
   drawBallOn(cpu);
 
   // Overlay
-  ctx.fillStyle='rgba(0,0,0,0.5)'; ctx.fillRect(0,0,W,H);
+  ctx.fillStyle='rgba(0,0,0,0.5)'; ctx.fillRect(0,0,W,courtBottom);
 
   const phase=Math.floor(countdownTimer/50);
   const phaseT=(countdownTimer%50)/50;
@@ -1312,7 +1399,7 @@ function drawCountdown() {
     const alpha=1-phaseT*0.3;
     ctx.globalAlpha=alpha;
     ctx.save(); ctx.translate(CENTER_X,H/2);
-    ctx.scale(scale,scale);
+    ctx.scale(scale*courtY/courtX,scale);
     ctx.fillStyle=colors[phase];
     ctx.font=`bold ${phase===3?72:90}px monospace`;
     ctx.textAlign='center'; ctx.textBaseline='middle';
@@ -1329,7 +1416,7 @@ function drawCountdown() {
 
 function drawGameOver() {
   clickAreas=[];
-  ctx.fillStyle='rgba(0,0,0,0.75)'; ctx.fillRect(0,0,W,H);
+  ctx.fillStyle='rgba(0,0,0,0.75)'; fillMenu();
   const isW=winner==='player';
 
   ctx.fillStyle=isW?'#ffd93d':'#e94560'; ctx.font='bold 56px monospace'; ctx.textAlign='center';
@@ -1380,9 +1467,11 @@ function update() {
 }
 
 function draw() {
+  menuView();
   if (gameState==='menu') { drawMenu(); return; }
   if (gameState==='shop') { drawShop(); return; }
   if (gameState==='stats') { drawStats(); return; }
+  ctx.setTransform(courtX, 0, 0, courtY, 0, 0);
   if (gameState==='countdown') { drawCountdown(); return; }
 
   clickAreas=[];
@@ -1398,13 +1487,20 @@ function draw() {
   drawPlayerSprite(cpu,{shirt:cpuOutfit.shirt,pants:cpuOutfit.shirt,skin:'#ffd5a5',hat:cpuOutfit.hat,label:'CPU',headband:'#ff6b6b'});
   drawBallOn(cpu);
 
-  drawPowerBar(); drawParticles(); drawFloats(); drawScoreboard();
+  drawPowerBar(); drawParticles(); drawFloats();
+  if (landscape) {
+    ctx.translate(CENTER_X, 0);
+    const scoreScale = Math.min(courtX, courtY * 1.35);
+    ctx.scale(scoreScale / courtX, scoreScale / courtY);
+    ctx.translate(-CENTER_X, 0);
+  }
+  drawScoreboard();
 
   ctx.fillStyle='rgba(255,255,255,0.25)'; ctx.font='11px monospace'; ctx.textAlign='center';
-  ctx.fillText('Hold Shoot or Space, then release at the white mark. Jump and shoot near the hoop to dunk!',CENTER_X,H-5);
+  if (!landscape) ctx.fillText('Hold Shoot or Space, then release at the white mark. Jump and shoot near the hoop to dunk!',CENTER_X,H-5);
 
   ctx.restore();
-  if (gameState==='gameover') drawGameOver();
+  if (gameState==='gameover') { menuView(); drawGameOver(); }
 }
 
 // The original movement and power meter are tuned for 60 updates per second.
